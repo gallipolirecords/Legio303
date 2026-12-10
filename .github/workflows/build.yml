@@ -18,9 +18,11 @@ jobs:
           sudo apt-get install -y gcc-arm-none-eabi build-essential
 
       - name: Clone and Build libDaisy & DaisySP
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git clone --depth 1 https://github.com
-          git clone --depth 1 https://github.com
+          gh repo clone electro-smith/libDaisy -- --depth 1
+          gh repo clone electro-smith/DaisySP -- --depth 1
           make -C libDaisy -j4
           make -C DaisySP -j4
 
