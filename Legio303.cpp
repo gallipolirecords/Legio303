@@ -68,22 +68,32 @@ void AudioCallback(AudioHandle::InputBuffer in,
     float cutoff_ctrl = fclamp(hw.GetKnobValue(DaisyLegio::CONTROL_KNOB_TOP), 0.0f, 1.0f);
     float envmod_ctrl = fclamp(hw.GetKnobValue(DaisyLegio::CONTROL_KNOB_BOTTOM), 0.0f, 1.0f);
 
-    // 3. Left Switch: Decay time (Up = Short, Center = Mid, Down = Long)
+    // 3. Left Switch: Note + Filter Decay (Physical UP = Short, CENTER = Mid, DOWN = Long)
     int sw_decay = hw.sw[DaisyLegio::SW_LEFT].Read();
-    float decay_sec = 0.45f;
-    if (sw_decay == Switch3::POS_UP)        decay_sec = 0.18f;
-    else if (sw_decay == Switch3::POS_DOWN) decay_sec = 1.25f;
+    float filt_decay_sec = 0.40f;
+    float amp_decay_sec  = 0.55f;
+    if (sw_decay == Switch3::POS_DOWN) {
+        // Physical UP: Short punchy plucks
+        filt_decay_sec = 0.12f;
+        amp_decay_sec  = 0.16f;
+    } else if (sw_decay == Switch3::POS_UP) {
+        // Physical DOWN: Long sustained acid sweeps
+        filt_decay_sec = 1.40f;
+        amp_decay_sec  = 2.20f;
+    }
 
-    // 4. Right Switch: Resonance & Drive (Up = Mild, Center = Acid, Down = Screaming)
+    // 4. Right Switch: Resonance & Drive (Physical UP = Mild, CENTER = Acid, DOWN = Screaming)
     int sw_res = hw.sw[DaisyLegio::SW_RIGHT].Read();
-    float res_amount = 3.35f;
-    float drive = 1.4f;
-    if (sw_res == Switch3::POS_UP) {
-        res_amount = 1.6f;
-        drive = 1.0f;
-    } else if (sw_res == Switch3::POS_DOWN) {
+    float res_amount = 3.25f;
+    float drive = 1.45f;
+    if (sw_res == Switch3::POS_DOWN) {
+        // Physical UP: Mild warm bass
+        res_amount = 1.50f;
+        drive = 1.15f;
+    } else if (sw_res == Switch3::POS_UP) {
+        // Physical DOWN: Screaming resonance + overdrive
         res_amount = 3.88f;
-        drive = 2.4f;
+        drive = 2.60f;
     }
 
     // 5. Pitch CV (1V/Oct on Pitch jack)
@@ -113,9 +123,10 @@ void AudioCallback(AudioHandle::InputBuffer in,
     hw.UpdateLeds();
 
     // Per-sample DSP coefficients
-    float decay_coeff = expf(-1.0f / (decay_sec * sample_rate));
+    float decay_coeff = expf(-1.0f / (filt_decay_sec * sample_rate));
     float acc_decay   = expf(-1.0f / (0.20f * sample_rate));
-    float amp_rel     = gate_high ? 0.99985f : expf(-1.0f / (0.015f * sample_rate));
+    float amp_decay   = expf(-1.0f / (amp_decay_sec * sample_rate));
+    float amp_rel     = gate_high ? amp_decay : expf(-1.0f / (0.025f * sample_rate));
     float slide_coeff = slide_active ? expf(-1.0f / (0.060f * sample_rate)) : 0.5f;
 
     for (size_t i = 0; i < size; i++) {
@@ -153,7 +164,7 @@ void AudioCallback(AudioHandle::InputBuffer in,
         float v4 = (lp3 - z4) * G; float lp4 = v4 + z4; z4 = lp4 + v4;
 
         float gain = amp_env * (1.0f + 0.55f * accent_env);
-        float sig = FastTanh(lp4 * gain * 1.35f) * 0.75f;
+        float sig = FastTanh(lp4 * gain * 1.45f) * 0.78f;
 
         out[0][i] = sig;
         out[1][i] = sig;
