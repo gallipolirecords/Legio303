@@ -21,7 +21,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh repo clone electro-smith/libDaisy -- --depth 1
+          gh repo clone electro-smith/libDaisy -- --depth 1 --recurse-submodules --shallow-submodules
           gh repo clone electro-smith/DaisySP -- --depth 1
           make -C libDaisy -j4
           make -C DaisySP -j4
