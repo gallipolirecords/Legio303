@@ -13,6 +13,7 @@ static float current_freq = 130.81f;
 static float target_freq = 130.81f;
 static float tune_semitones = 0.0f;
 static bool is_square = false;
+static bool enc_turned_while_pressed = false;
 
 static float env_val = 0.0f;
 static float amp_env = 0.0f;
@@ -44,23 +45,36 @@ void AudioCallback(AudioHandle::InputBuffer in,
                    size_t size) {
     hw.ProcessAllControls();
 
+    // 1. Encoder: Turn = Fine tune (0.1 st), Press+Hold+Turn = Coarse tune (1.0 st)
     int inc = hw.encoder.Increment();
     if (inc != 0) {
-        tune_semitones += hw.encoder.Pressed() ? (inc * 12.0f) : (inc * 0.5f);
+        if (hw.encoder.Pressed()) {
+            tune_semitones += inc * 1.0f;
+            enc_turned_while_pressed = true;
+        } else {
+            tune_semitones += inc * 0.1f;
+        }
         tune_semitones = fclamp(tune_semitones, -36.0f, 36.0f);
     }
-    if (hw.encoder.RisingEdge() && inc == 0) {
+
+    if (hw.encoder.RisingEdge()) {
+        enc_turned_while_pressed = false;
+    }
+    if (hw.encoder.FallingEdge() && !enc_turned_while_pressed) {
         is_square = !is_square;
     }
 
+    // 2. Knobs + CV (Middle = Cutoff, Bottom = Env Mod)
     float cutoff_ctrl = fclamp(hw.GetKnobValue(DaisyLegio::CONTROL_KNOB_TOP), 0.0f, 1.0f);
     float envmod_ctrl = fclamp(hw.GetKnobValue(DaisyLegio::CONTROL_KNOB_BOTTOM), 0.0f, 1.0f);
 
+    // 3. Left Switch: Decay time (Up = Short, Center = Mid, Down = Long)
     int sw_decay = hw.sw[DaisyLegio::SW_LEFT].Read();
     float decay_sec = 0.45f;
     if (sw_decay == Switch3::POS_UP)        decay_sec = 0.18f;
     else if (sw_decay == Switch3::POS_DOWN) decay_sec = 1.25f;
 
+    // 4. Right Switch: Resonance & Drive (Up = Mild, Center = Acid, Down = Screaming)
     int sw_res = hw.sw[DaisyLegio::SW_RIGHT].Read();
     float res_amount = 3.35f;
     float drive = 1.4f;
@@ -72,10 +86,12 @@ void AudioCallback(AudioHandle::InputBuffer in,
         drive = 2.4f;
     }
 
+    // 5. Pitch CV (1V/Oct on Pitch jack)
     float pitch_cv = hw.GetKnobValue(DaisyLegio::CONTROL_PITCH);
     float midi_note = 36.0f + (pitch_cv * 60.0f) + tune_semitones;
     target_freq = mtof(midi_note);
 
+    // 6. Gate & Accent detection
     gate_high = hw.Gate();
     bool accent_in = (in[0][0] > 0.35f);
 
@@ -91,10 +107,12 @@ void AudioCallback(AudioHandle::InputBuffer in,
     slide_active = gate_high && (fabsf(target_freq - current_freq) > 1.5f);
     prev_gate = gate_high;
 
+    // LED Feedback
     hw.SetLed(DaisyLegio::LED_LEFT,  is_square ? 0.0f : 0.2f, is_square ? 0.8f : 0.4f, is_square ? 0.2f : 1.0f);
     hw.SetLed(DaisyLegio::LED_RIGHT, env_val * 0.9f, accent_env * 0.5f, 0.1f);
     hw.UpdateLeds();
 
+    // Per-sample DSP coefficients
     float decay_coeff = expf(-1.0f / (decay_sec * sample_rate));
     float acc_decay   = expf(-1.0f / (0.20f * sample_rate));
     float amp_rel     = gate_high ? 0.99985f : expf(-1.0f / (0.015f * sample_rate));
