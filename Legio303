@@ -1,0 +1,76 @@
+# Legio303 — TB-303 Acid Voice Firmware
+
+A custom TB-303 style acid bassline synthesizer voice for the Noise Engineering Legio Eurorack platform.
+
+---
+
+## Panel Controls
+
+### Top Control: Stepped Rotary Encoder (Push + Turn)
+* **What it does:** Tunes the pitch and switches between the two classic TB-303 waveforms.
+  * **Turn normally:** Fine-tunes pitch in tiny steps so you can dial it in with the rest of your rack.
+  * **Push, hold, and turn:** Coarse-tunes pitch in full semitone steps (12 clicks = 1 octave).
+  * **Quick tap (press and release without turning):** Toggles the oscillator between **Sawtooth** (Left LED glows Blue) and **Square** (Left LED glows Green).
+* **The nerdy bit:** `hw.encoder.Increment()` adds `±0.1` semitones per detent (`±36` semitones total range) when unpressed, or `±1.0` semitone when `hw.encoder.Pressed()` is true. An `enc_turned_while_pressed` flag prevents coarse-tuning gestures from accidentally firing a waveform toggle on `FallingEdge()`. The oscillator is a 48 kHz PolyBLEP anti-aliased sawtooth core; Square mode waveshapes the saw through `FastTanh((saw + 0.18f) * 3.5f)` to mimic the asymmetrical Schmitt-trigger/clipper behavior of an analog Roland TB-303.
+
+---
+
+### Middle Knob: Filter Cutoff
+* **What it does:** Opens and closes the filter. Turn counter-clockwise for deep, muted bass; turn clockwise to let bright, fizzy harmonics through.
+* **The nerdy bit:** Reads `CONTROL_KNOB_TOP` (`0.0f` to `1.0f`) summed internally with the Middle CV jack and maps exponentially via `35.0f * powf(240.0f, cutoff_ctrl)` across a `35 Hz` to `8.4 kHz` base cutoff range before envelope and accent modulation are applied.
+
+---
+
+### Bottom Knob: Envelope Mod Depth
+* **What it does:** Controls how much the filter "sweeps" or "squelches" on every note. At zero, the filter stays static at wherever the Middle Knob is set; turning it clockwise makes every note snap open and sweep down.
+* **The nerdy bit:** Reads `CONTROL_KNOB_BOTTOM` (`0.0f` to `1.0f`) summed with the Bottom CV jack, scaling the exponential decay envelope `env_val` up to `+4.2` octaves (`powf(2.0f, mod_octaves)`) above the base cutoff frequency, clamped safely at `0.42 * sample_rate` (`20.16 kHz`) to keep the ZDF filter unconditionally stable.
+
+---
+
+### Left 3-Way Toggle Switch: Note & Filter Decay
+* **What it does:** Sets the length of both the volume envelope and the filter squelch.
+  * **Up:** **Short** — tight, percussive, staccato bass plucks.
+  * **Middle:** **Mid** — classic bouncy 303 groove length.
+  * **Down:** **Long** — open, sustained acid sweeps and drones.
+* **The nerdy bit:** Reads `SW_LEFT` (accounting for Legio's inverted hardware switch polarity where physical Up = `POS_DOWN` and physical Down = `POS_UP`). Sets simultaneous exponential RC time constants (`expf(-1.0f / (t * sample_rate))`) for filter decay (`120 ms` / `400 ms` / `1.40 s`) and VCA amplitude decay (`160 ms` / `550 ms` / `2.20 s`), with a `25 ms` VCA release tail once the gate drops.
+
+---
+
+### Right 3-Way Toggle Switch: Resonance & Overdrive
+* **What it does:** Controls the bite, squelch, and grit of the filter.
+  * **Up:** **Mild** — clean, round, warm bass with gentle resonance.
+  * **Middle:** **Acid** — classic resonant 303 squelch with subtle warmth.
+  * **Down:** **Screaming** — aggressive, near-self-oscillating resonance pushed into warm overdrive.
+* **The nerdy bit:** Reads `SW_RIGHT` and sets the 4-pole zero-delay-feedback (ZDF) trapezoidal ladder filter feedback gain `k` (`1.50` / `3.25` / `3.88`, where `4.0` is theoretical self-oscillation) alongside pre-filter diode saturation `drive` (`1.15x` / `1.45x` / `2.60x`) passed through a Padé-approximated `FastTanh()` soft-clipper.
+
+---
+
+## Patch Points (Jacks)
+
+### Top Left Jack: Pitch CV Input
+* **What it does:** Plug your sequencer's `1V/Oct` pitch CV cable here to play melodies.
+* **The nerdy bit:** Reads `CONTROL_PITCH` (`0.0f` to `1.0f` over a `0V` to `+5V` span) mapped as `midi_note = 36.0f + (pitch_cv * 60.0f) + tune_semitones` (`C2` at `0V` up to `C7` at `+5V` before encoder offset) and converted via `mtof()`.
+
+### Top Right Jack: Gate / Trigger Input
+* **What it does:** Plug your sequencer's Gate or Trigger output here to fire notes. If your sequencer overlaps two notes (legato), the pitch glides smoothly without re-triggering the filter envelope—just like a real 303 Slide.
+* **The nerdy bit:** Reads `hw.Gate()` (`~1.6V` rising-edge threshold). On a rising edge, `env_val` and `amp_env` reset to `1.0f` unless `slide_active` is true. While `gate_high` remains true and `fabsf(target_freq - current_freq) > 1.5f`, a single-pole RC pitch slew (`60 ms` time constant) engages automatically.
+
+### Middle Left Jack: Filter Cutoff CV Input
+* **What it does:** Plug an LFO, envelope, or modulation source here to sweep the filter cutoff externally.
+* **The nerdy bit:** Hardware-summed with the Middle Knob potentiometer into `CONTROL_KNOB_TOP` (`0V` to `+5V` CV range).
+
+### Middle Right Jack: Envelope Mod CV Input
+* **What it does:** Plug external modulation here to dynamically vary how hard the filter envelope sweeps from step to step.
+* **The nerdy bit:** Hardware-summed with the Bottom Knob potentiometer into `CONTROL_KNOB_BOTTOM` (`0V` to `+5V` CV range).
+
+### Bottom Left Jack (In L): Accent Gate / CV Input
+* **What it does:** Optional Accent input. Send a gate or high CV pulse (`> 3.5V`) at the same time as a note trigger to make that step louder, brighter, and punchier. Leave unpatched if you don't need external accents.
+* **The nerdy bit:** Samples `in[0][0] > 0.35f` on the gate rising edge. When triggered, `accent_env` fires (`200 ms` decay), adding `+2.2` octaves to filter cutoff, `+0.35` to filter resonance `k`, a `+55%` VCA output boost, and slightly tightening the main filter decay ("wow" circuit behavior).
+
+### Bottom Right Jack (In R): Unused / Auxiliary Input
+* **What it does:** Currently inactive—leave unpatched.
+* **The nerdy bit:** Audio input channel `in[1]` is bypassed in `AudioCallback` so floating noise on an unpatched jack cannot bleed into the oscillator or filter path.
+
+### Bottom Outputs (Out L & Out R): Main Audio Outputs
+* **What it does:** Plug either jack (or both for dual-mono stereo) into your mixer or effects.
+* **The nerdy bit:** Outputs identical dual-mono DC-blocked Eurorack-level audio (`±7.5V` peak-to-peak scaled via `FastTanh(lp4 * gain * 1.45f) * 0.78f`) at `48 kHz` / `24-bit`.
