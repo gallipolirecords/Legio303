@@ -57,7 +57,7 @@ void AudioCallback(AudioHandle::InputBuffer in,
                    size_t size) {
     hw.ProcessAllControls();
 
-    // 1. Encoder: Turn = Fine tune (0.1 st), Press+Hold+Turn = Coarse tune (1.0 st)
+    // 1. Encoder: Turn = Fine tune (0.1 st), Press+Hold+Turn = Coarse tune (1.0 st), Click = Saw/Square
     int inc = hw.encoder.Increment();
     if (inc != 0) {
         if (hw.encoder.Pressed()) {
@@ -82,28 +82,28 @@ void AudioCallback(AudioHandle::InputBuffer in,
 
     // 3. Left Switch: Note + Filter Decay (Physical UP = Very Short, CENTER = Short, DOWN = Medium)
     int sw_decay = hw.sw[DaisyLegio::SW_LEFT].Read();
-    float filt_decay_sec = 0.16f; // Physical CENTER: Short snappy acid pluck
-    float amp_decay_sec  = 0.22f;
-    if (sw_decay == Switch3::POS_DOWN) {
+    float filt_decay_sec = 0.11f; // Physical CENTER: Short punchy acid pluck
+    float amp_decay_sec  = 0.14f;
+    if (sw_decay == Switch3::POS_UP) {
         // Physical UP: Very Short percussive blip
-        filt_decay_sec = 0.055f;
-        amp_decay_sec  = 0.080f;
-    } else if (sw_decay == Switch3::POS_UP) {
-        // Physical DOWN: Medium punchy decay (no runaway multi-second tail)
-        filt_decay_sec = 0.42f;
-        amp_decay_sec  = 0.55f;
+        filt_decay_sec = 0.045f;
+        amp_decay_sec  = 0.060f;
+    } else if (sw_decay == Switch3::POS_DOWN) {
+        // Physical DOWN: Medium snappy decay (no long hanging tail)
+        filt_decay_sec = 0.24f;
+        amp_decay_sec  = 0.29f;
     }
 
-    // 4. Right Switch: Resonance & Drive (Physical UP = Mild, CENTER = Acid, DOWN = Screaming)
+    // 4. Right Switch: Resonance & Drive (Physical UP = Mild, CENTER = Acid, DOWN = High)
     int sw_res = hw.sw[DaisyLegio::SW_RIGHT].Read();
     float res_amount = 2.85f;
     float drive = 1.35f;
-    if (sw_res == Switch3::POS_DOWN) {
+    if (sw_res == Switch3::POS_UP) {
         // Physical UP: Mild warm bass
         res_amount = 1.35f;
         drive = 1.10f;
-    } else if (sw_res == Switch3::POS_UP) {
-        // Physical DOWN: High acid squelch (kept safely below digital harshness)
+    } else if (sw_res == Switch3::POS_DOWN) {
+        // Physical DOWN: High acid squelch
         res_amount = 3.45f;
         drive = 2.05f;
     }
@@ -129,19 +129,19 @@ void AudioCallback(AudioHandle::InputBuffer in,
     slide_active = gate_high && (fabsf(target_freq - current_freq) > 1.5f);
     prev_gate = gate_high;
 
-    // Update LED color values for main() loop
-    led_l_r = is_square ? 0.0f : 0.2f;
-    led_l_g = is_square ? 0.8f : 0.4f;
-    led_l_b = is_square ? 0.2f : 1.0f;
+    // Update LED color values for main() loop (Blue = Saw, Green = Square)
+    led_l_r = is_square ? 0.0f : 0.1f;
+    led_l_g = is_square ? 0.9f : 0.3f;
+    led_l_b = is_square ? 0.1f : 1.0f;
     led_r_r = env_val * 0.9f;
     led_r_g = accent_env * 0.5f;
-    led_r_b = 0.1f;
+    led_r_b = 0.05f;
 
     // Per-sample DSP coefficients
     float decay_coeff = expf(-1.0f / (filt_decay_sec * sample_rate));
-    float acc_decay   = expf(-1.0f / (0.16f * sample_rate));
+    float acc_decay   = expf(-1.0f / (0.14f * sample_rate));
     float amp_decay   = expf(-1.0f / (amp_decay_sec * sample_rate));
-    float amp_rel     = gate_high ? amp_decay : expf(-1.0f / (0.020f * sample_rate));
+    float amp_rel     = gate_high ? amp_decay : expf(-1.0f / (0.015f * sample_rate));
     float slide_coeff = slide_active ? expf(-1.0f / (0.060f * sample_rate)) : 0.5f;
 
     // Gentle high-cutoff resonance rolloff so cranking cutoff past 12 o'clock never screeches
@@ -154,13 +154,22 @@ void AudioCallback(AudioHandle::InputBuffer in,
         phase += dt;
         if (phase >= 1.0f) phase -= 1.0f;
 
-        float saw = (2.0f * phase - 1.0f) - PolyBlep(phase, dt);
-        float osc = saw;
+        float osc = 0.0f;
         if (is_square) {
-            osc = FastTanh((saw + 0.18f) * 3.0f);
+            // True PolyBLEP 303-style slightly asymmetric square wave (54% duty cycle)
+            const float pw = 0.54f;
+            float sq = (phase < pw) ? 1.0f : -1.0f;
+            sq += PolyBlep(phase, dt);
+            float pw_phase = phase - pw;
+            if (pw_phase < 0.0f) pw_phase += 1.0f;
+            sq -= PolyBlep(pw_phase, dt);
+            osc = sq * 0.85f;
+        } else {
+            // Classic PolyBLEP 303 sawtooth wave
+            osc = (2.0f * phase - 1.0f) - PolyBlep(phase, dt);
         }
 
-        float eff_decay = accent_env > 0.1f ? (decay_coeff * 0.9994f) : decay_coeff;
+        float eff_decay = accent_env > 0.1f ? (decay_coeff * 0.9993f) : decay_coeff;
         env_val    = FlushDenormal(env_val * eff_decay);
         accent_env = FlushDenormal(accent_env * acc_decay);
         amp_env    = FlushDenormal(amp_env * amp_rel);
@@ -183,8 +192,9 @@ void AudioCallback(AudioHandle::InputBuffer in,
         float v3 = (lp2 - z3) * G; float lp3 = v3 + z3; z3 = FlushDenormal(lp3 + v3);
         float v4 = (lp3 - z4) * G; float lp4 = v4 + z4; z4 = FlushDenormal(lp4 + v4);
 
-        float gain = amp_env * (1.0f + 0.45f * accent_env);
-        float sig = FastTanh(lp4 * gain * 1.35f) * 0.78f;
+        // Tight VCA curve so decay closes crisply without hanging
+        float vca = amp_env * amp_env * (1.0f + 0.45f * accent_env);
+        float sig = FastTanh(lp4 * vca * 1.45f) * 0.78f;
 
         out[0][i] = sig;
         out[1][i] = sig;
